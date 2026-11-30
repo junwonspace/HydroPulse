@@ -1,0 +1,209 @@
+HydroPulse Project Summary: Estimating Sweat Loss During Exercise
+Date prepared: November 25, 2026
+
+1. Project goals and scope
+
+HydroPulse aims to develop a regression model that estimates how much fluid a person loses through sweating during one exercise session using physical characteristics, exercise duration and intensity, and environmental information. The Random Forest Regressor and XGBoost Regressor will be compared under identical conditions. SHAP will explain how individual features contribute to predictions.
+
+The primary output is Sweat_Loss_L (estimated sweat loss per session, L). The secondary output is Sweat_Rate_L_per_hour (sweat rate, L/h). Even a reference value derived from body weight change is an approximation subject to measurement error. Sweat loss, total fluid loss including urine and other losses, and net fluid deficit after accounting for fluid intake are distinct quantities. The project's primary objective is limited to sweat loss. This value should not be displayed directly as a recommended drinking volume.
+
+The project is currently at the data inspection and experimental design stage. No sweat-loss model has been trained or evaluated. The numerical examples below illustrate calculations and do not represent model performance.
+
+2. Findings from inspection of the attached CSV
+
+File inspected: gym_members_exercise_tracking.csv
+Data: 973 rows, 15 columns
+Missing cells, defined as empty strings or whitespace only: 0
+Caution: The absence of empty cells does not establish measurement accuracy, whether the data were actually collected, or whether the dataset is representative.
+
+The exact column names in the source file and their proposed uses are listed below.
+
+01 Age: Age. Candidate baseline physical characteristic.
+02 Gender: Gender category. Candidate categorical input. Also check errors across groups.
+03 Weight (kg): Body weight. A key candidate. Verify whether the recorded weight was measured immediately before exercise.
+04 Height (m): Height. Candidate measure of body size.
+05 Max_BPM: Maximum heart rate. Verify the aggregation method and measurement interval.
+06 Avg_BPM: Average heart rate. Candidate indicator of exercise intensity.
+07 Resting_BPM: Resting heart rate. Candidate individual baseline characteristic.
+08 Session_Duration (hours): Exercise duration. A key candidate for estimating cumulative loss.
+09 Calories_Burned: Calories burned. Verify how the device estimates this value and whether it is available at prediction time.
+10 Workout_Type: Type of exercise. Candidate categorical input.
+11 Fat_Percentage: Body fat percentage. Candidate measure of body composition.
+12 Water_Intake (liters): Recorded fluid intake. Cannot serve as the sweat-loss target.
+13 Workout_Frequency (days/week): Weekly exercise frequency. Candidate indicator of exercise habits.
+14 Experience_Level: Exercise experience level. Check the meaning of the codes in the data dictionary.
+15 BMI: Body mass index. Test whether to include it because its information overlaps with weight and height.
+
+The CSV contains no participant IDs, session IDs, measurement dates, paired pre- and post-exercise weights, urine volumes during sessions, temperatures, or humidity readings. The CSV alone cannot provide sweat-loss reference values or guarantee a participant-level split.
+
+The file alone does not establish whether Water_Intake covers a day or an exercise session, or whether it was measured directly or self-reported. Training with Water_Intake as the target produces a separate model of drinking behavior. Its scores must not be reported as sweat-loss prediction performance. Use the existing CSV to practice preprocessing and model comparison. Conduct the main experiment on separately measured data with sweat-loss reference values.
+
+3. Constructing reference values from pre- and post-exercise measurements
+
+Use the following body-weight-based approximation.[1]
+
+Sweat_Loss_L ≈ (Pre_Weight_kg − Post_Weight_kg) / ρ
+               + Fluid_Intake_L − Urine_L
+
+ρ is the density of water, taken as approximately 1 kg/L. Under this assumption, a weight difference of 1 kg corresponds to approximately 1 L. Fluid_Intake_L must be the volume actually consumed between the two weigh-ins. Urine_L must cover the same interval. Do not substitute the existing Water_Intake field for the intake measurement.
+
+Sweat_Rate_L_per_hour = Sweat_Loss_L / Duration_hours
+Apply this only to valid sessions with a duration greater than zero.
+
+Example calculation: With a pre-exercise weight of 70.0 kg, a post-exercise weight of 69.4 kg, fluid intake of 0.5 L, urine output of 0.1 L, and one hour of exercise, estimated sweat loss is 0.6 + 0.5 − 0.1 = 1.0 L and sweat rate is 1.0 L/h. The 0.6 kg decrease in body weight and the 1.0 L sweat loss are different quantities. These measurements are hypothetical.
+
+Proposed measurement procedure
+• Use the same scale and record its resolution and calibration status.
+• Maintain the same clothing conditions for both weigh-ins and towel sweat off the skin after exercise. Including wet clothing in the post-exercise weight can underestimate sweat loss.
+• Measure post-exercise weight as soon as possible. Include any fluid consumed after exercise but before the second weigh-in in the intake total.
+• Record the volume actually consumed by weighing the container before and after drinking or by measuring the volume. Exclude fluid spilled or poured over the body.
+• Collect urine over the entire measurement interval. Distinguish a true zero, when no urination occurred, from a missing measurement.
+• Record mass changes outside the simple formula, such as food intake or vomiting, separately and define inclusion criteria for these sessions.
+
+The equation does not fully isolate mass changes due to respiration, metabolism, and other processes. Error may be greater during prolonged exercise. Retain the target description “measurement-based estimate of sweat loss.” For negative or extreme target values, check records, units, and measurement errors before making corrections. Do not automatically replace them with zero.
+
+4. Structure of the new dataset and input features
+
+Each row represents one exercise session for one participant.
+
+Required fields for constructing reference values
+• Participant_ID, Session_ID, Start_Time, End_Time
+• Pre_Weight_kg, Post_Weight_kg
+• Fluid_Intake_L, Urine_L, Duration_hours
+• Measurement equipment, missing-measurement indicators, and quality-check notes
+
+Candidate model inputs
+• Before exercise: Age, height, pre-exercise weight, resting heart rate, body fat percentage, and exercise experience
+• Exercise information: Exercise type, elapsed time, and mean and maximum heart rate over the observed interval
+• Environment: Temperature (°C), relative humidity (%), and indoor or outdoor setting
+• Optional extensions: Speed, cadence, clothing, and heat acclimation status. Collect as appropriate for the exercise type.
+
+A model that estimates a session total after exercise and a real-time model used during exercise have different input availability. Real-time predictions must use only information observed up to the prediction time. Using the full-session mean heart rate, final duration, or post-exercise calorie estimate in advance leaks future information. A session-total reference alone cannot establish the accuracy of cumulative loss at intermediate times. Validating real-time cumulative loss requires a separate interval-based measurement design.
+
+Exclude Post_Weight_kg, weight loss, and calculated Sweat_Loss_L from model inputs. For the initial model, also reserve fluid intake and urine output for reference measurements and exclude them from the inputs. Pre-exercise weight can be used because it is observable at prediction time. For sessions with both weigh-ins and measured fluid intake and urine output, sweat loss can be calculated directly. The purpose of AI is to estimate loss without requiring these end-of-session measurements.
+
+5. Model comparison plan
+
+Baseline
+Include a DummyRegressor that predicts the training-set mean and a model that predicts the training-set median. The median baseline is particularly useful when evaluating MAE. Once sweat-loss data are available, also consider a simple baseline equal to the mean training-set sweat rate × exercise duration.
+
+Random Forest Regressor
+Train multiple trees using different samples and feature subsets and average their predictions. This model can capture nonlinear relationships and interactions. Key parameters are n_estimators, max_depth, min_samples_leaf, and max_features. Control overfitting by adjusting tree depth and the minimum number of samples per leaf.[2]
+
+XGBoost Regressor
+This boosting model adds trees sequentially to reduce the objective function. Key parameters are n_estimators, learning_rate, max_depth, min_child_weight, subsample, colsample_bytree, reg_alpha, and reg_lambda. Use reg:squarederror as the initial objective. Model selection can use validation MAE. Do not use the final test set for early stopping.[3]
+
+For a fair comparison, use identical input features, data splits, validation folds, and search budgets for both models. Set the number of search trials in advance for methods such as RandomizedSearchCV. Select the model using validation results without assuming XGBoost will always perform better. If predictive performance is similar, also consider inference time, model size, and maintenance effort.
+
+6. Preprocessing, data splitting, and validation
+
+Preprocessing
+Check unit consistency, numeric conversions, duplicate records, impossible values, and sensor errors. Apply a consistent transformation such as one-hot encoding to categorical inputs. Put numeric imputation and categorical encoding in a Pipeline fitted only on the training portion of each fold. Tree models generally do not require standardization. If a measurement required to construct the target is missing, do not use an arbitrarily interpolated target.
+
+Recommended validation design
+1) To evaluate generalization to new users, first hold out approximately 20% of participants for final testing. Keep all sessions from any one participant on the same side of the train/test split.
+2) Select models and hyperparameters using five-fold GroupKFold on the remaining participants. Use fewer folds if the participant count is small.
+3) Reserve separate early-stopping data for XGBoost within the training portion of each fold. Do not use the fold's evaluation data or the final test set to make fitting decisions.
+4) Once the optimal settings and number of training iterations are fixed, refit on the entire development dataset. Use the final test set only to evaluate the locked model.
+5) If the goal is to predict future sessions for existing users, also perform a chronological split. Report new-user and existing-user future-session evaluations separately.
+
+If observations are independent single sessions and no participant appears more than once, an 80:20 random split with five-fold validation inside the training set may be used. For the existing 973-row CSV, this would yield 778 training rows and 195 test rows. These are practice counts for a CSV that lacks sweat-loss targets. With a participant-level split on the new measurements, the row ratio may differ from 80:20.[4]
+
+Record the mean cross-validation MAE and the standard deviation across folds. Do not describe the standard deviation as a confidence interval. If needed, use a participant-level bootstrap to obtain 95% confidence intervals for final test metrics and the difference in errors between the two models. Record participant and session counts, exclusions, random seeds, library versions, and split assignments.
+
+7. Evaluation metrics and interpretation
+
+n is the number of evaluation sessions, y_i is the measurement-based reference (L), p_i is the prediction (L), and y_mean is the mean of the evaluation reference values.[5]
+
+MAE = Σ|y_i − p_i| / n
+Mean absolute error, measured in L. Lower is better. Use it as the primary selection metric. For example, an MAE of 0.15 L means an average absolute error of 150 mL. Individual predictions may fall outside ±150 mL.
+
+RMSE = sqrt(Σ(y_i − p_i)^2 / n)
+A metric more sensitive to large errors, measured in L. Lower is better. Use it to investigate large prediction errors in individual sessions.
+
+R² = 1 − Σ(y_i − p_i)^2 / Σ(y_i − y_mean)^2
+Values closer to 1 are better. A value of 0 indicates the same squared error as always predicting the mean reference value of the evaluation set. Negative values are possible. Do not interpret R² as a percentage accuracy. If all evaluation targets are identical, R² is mathematically undefined and should be flagged separately.
+
+MAPE(%) = 100 × Σ|(y_i − p_i) / y_i| / n
+Relative error with respect to the reference. It is undefined when y_i is zero and unstable near zero. Do not use it as the primary metric. If needed, define a minimum reference threshold in advance based on measurement resolution. Report MAPE for samples above the threshold together with the counts included and excluded. Retain MAE and RMSE for all samples. Scikit-learn returns MAPE as a ratio, so multiply by 100 to display a percentage.
+
+Suggested additional diagnostics
+• Mean bias = mean(p_i − y_i). Positive values indicate overestimation and negative values indicate underestimation.
+• The 90th percentile of absolute error and MAE by exercise type, duration range, and environment.
+• Also report the mean of per-user MAEs to check whether users with many records disproportionately influence the evaluation.
+
+Set an acceptable MAE in advance based on reference measurement error and the intended application. Do not adopt an unsupported pass threshold such as R² ≥ 0.9.
+
+Results reporting template
+Model / Cross-validation MAE mean±standard deviation / Test MAE(L) / RMSE(L) / R² / MAPE(%) / n included in MAPE
+Dummy mean / Not measured / Not measured / Not measured / Not measured / Not measured / Not measured
+Dummy median / Not measured / Not measured / Not measured / Not measured / Not measured / Not measured
+Random Forest / Not measured / Not measured / Not measured / Not measured / Not measured / Not measured
+XGBoost / Not measured / Not measured / Not measured / Not measured / Not measured / Not measured
+
+8. Visualization plan for the presentation and report
+
+After training, generate the following figures using the same evaluation samples. At the current stage, do not supply performance values or result plots.
+
+① Bar charts of MAE and RMSE by model
+Use models on the horizontal axis and error (L) on the vertical axis. Clearly distinguish cross-validation means with between-fold standard deviations from test values with bootstrap intervals. Present R² and MAPE in separate figures or tables because their scales differ.
+
+② Scatter plot of reference vs. predicted values
+Plot reference (L) on the horizontal axis and prediction (L) on the vertical axis. Use identical axis ranges and a y=x reference line. Check for underestimation at high sweat-loss values.
+
+③ Residual plot and distribution
+Plot predictions on the horizontal axis and p−y on the vertical axis, with a zero-residual reference line. Use a histogram to inspect skew and large errors. Use the same sign convention in every figure: positive indicates overestimation.
+
+④ Box plots of errors by condition
+Show error distributions and sample sizes by exercise type, duration range, temperature range, and other conditions. Avoid overinterpreting rankings among small groups.
+
+⑤ SHAP summary, dependence, and individual explanation plots
+Show overall feature contributions, how a feature's contribution changes with its value, and the explanation for one session's prediction, respectively.
+
+9. SHAP explanation method
+
+Use TreeExplainer for the tree models. Select background data from the training set and record the explanation method and sample size. Use the same evaluation samples to compare explanations from both models.[6]
+
+When the regression output is in L, the prediction can be expressed as the base value plus the sum of the SHAP values for all input features. Positive SHAP values raise the prediction above the base value and negative values lower it.
+
+• Mean absolute SHAP bar plot: Ranks features by the magnitude of their contribution to model predictions.
+• Beeswarm: Shows feature values and the direction and distribution of their contributions.
+• Dependence plot: Shows the relationship between one feature, such as exercise duration, and its SHAP contribution.
+• Waterfall: Shows how contributions move a single session's prediction from the base value to the final prediction.
+
+SHAP explains model predictions and does not establish physiological causality. For correlated features such as weight, height, and BMI, or duration and calories, contributions may be shared or may vary with the explanation settings. Contributions from one-hot-encoded categories can be summed for interpretation at the original-feature level. Repeatedly modifying the model after inspecting final test explanations makes the test set part of development and requires a separate evaluation.
+
+10. Execution sequence and completion criteria
+
+Step 1: Use the existing CSV to check feature types and preprocessing procedures, and obtain the data source and collection definitions.
+Step 2: Create a session record form for paired weigh-ins, fluid intake, and urine volume over the same interval. Check measurement error through pilot collection.
+Step 3: Construct measurement-based sweat-loss targets and fix participant-level splits.
+Step 4: Train the baselines, Random Forest, and XGBoost under the same conditions. Select the model using validation MAE.
+Step 5: Report MAE, RMSE, R², conditional MAPE, and bias on the locked test set.
+Step 6: Prepare SHAP and error visualizations and specify the exercise, user, and environmental conditions to which the model applies.
+
+Final deliverables include the target definition and measurement records, a reproducible training procedure, a performance table including baselines, error plots, SHAP explanations, and a summary of limitations. Check whether the model improves on the baselines for new users and environments before expanding its scope.
+
+11. References
+
+Basis for CSV inspection: The original gym_members_exercise_tracking.csv attached by the user in an earlier conversation. The column names, row and column counts, and presence or absence of empty cells were checked directly for this summary.
+
+[1] McDermott BP et al. (2017). National Athletic Trainers’ Association Position Statement: Fluid Replacement for the Physically Active. Estimating sweat loss from body weight, fluid intake, and urine volume.
+https://pmc.ncbi.nlm.nih.gov/articles/PMC5634236/
+
+[2] scikit-learn. Official RandomForestRegressor documentation.
+https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestRegressor.html
+
+[3] XGBoost. Python API Reference, XGBRegressor.
+https://xgboost.readthedocs.io/en/stable/python/python_api.html#xgboost.XGBRegressor
+
+[4] scikit-learn. Cross-validation: evaluating estimator performance.
+https://scikit-learn.org/stable/modules/cross_validation.html
+
+[5] scikit-learn. Metrics and scoring, Regression metrics.
+https://scikit-learn.org/stable/modules/model_evaluation.html#regression-metrics
+
+[6] SHAP. Official TreeExplainer documentation.
+https://shap.readthedocs.io/en/stable/generated/shap.TreeExplainer.html
+
+External documentation checked on November 25, 2026. The model splitting strategy, input exclusions, experiment sequence, and reporting format are design proposals for HydroPulse.
